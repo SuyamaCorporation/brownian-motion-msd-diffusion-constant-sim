@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ブラウン運動 MSD 拡散係数</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-900 text-white min-h-screen flex flex-col items-center p-4">
+<h1 class="text-xl font-bold text-center mt-4 mb-2">ブラウン運動 MSD・拡散係数シミュレーション</h1>
+<p class="text-gray-400 text-center text-sm mb-4">ランダムウォークと平均二乗変位（MSD）の関係を可視化</p>
+
+<div class="flex flex-wrap gap-4 mb-4 justify-center">
+  <div class="flex flex-col items-center">
+    <label class="text-xs text-gray-400 mb-1">粒子数</label>
+    <input type="range" id="particles" min="1" max="50" value="20" class="w-28" aria-label="粒子数">
+    <span id="p-val" class="text-yellow-400 text-sm">20</span>
+  </div>
+  <div class="flex flex-col items-center">
+    <label class="text-xs text-gray-400 mb-1">ステップサイズ</label>
+    <input type="range" id="stepSize" min="1" max="10" value="3" class="w-28" aria-label="ステップサイズ">
+    <span id="s-val" class="text-yellow-400 text-sm">3</span>
+  </div>
+  <div class="flex flex-col items-center">
+    <label class="text-xs text-gray-400 mb-1">速度</label>
+    <input type="range" id="simSpeed" min="1" max="10" value="5" class="w-28" aria-label="シミュレーション速度">
+    <span id="sp-val" class="text-yellow-400 text-sm">5</span>
+  </div>
+</div>
+
+<div class="flex gap-3 mb-4">
+  <button id="startBtn" class="bg-blue-600 hover:bg-blue-500 font-bold px-5 py-2 rounded-lg" aria-label="開始">開始</button>
+  <button id="resetBtn" class="bg-gray-700 hover:bg-gray-600 px-4 py-2 rounded-lg" aria-label="リセット">リセット</button>
+</div>
+
+<div class="flex gap-4 flex-wrap justify-center">
+  <div>
+    <div class="text-xs text-center text-gray-400 mb-1">粒子の軌跡</div>
+    <canvas id="motionCanvas" width="300" height="300" class="border border-gray-700 rounded-lg bg-gray-950"></canvas>
+  </div>
+  <div>
+    <div class="text-xs text-center text-gray-400 mb-1">MSD vs 時間</div>
+    <canvas id="msdCanvas" width="300" height="300" class="border border-gray-700 rounded-lg bg-gray-950"></canvas>
+  </div>
+</div>
+
+<div class="mt-3 flex gap-6 text-sm text-center">
+  <div class="bg-gray-800 rounded-lg px-4 py-2">
+    <div class="text-gray-400 text-xs">時間ステップ</div>
+    <div class="text-yellow-400 font-bold" id="timeStep">0</div>
+  </div>
+  <div class="bg-gray-800 rounded-lg px-4 py-2">
+    <div class="text-gray-400 text-xs">現在 MSD</div>
+    <div class="text-blue-400 font-bold" id="currentMSD">0</div>
+  </div>
+  <div class="bg-gray-800 rounded-lg px-4 py-2">
+    <div class="text-gray-400 text-xs">拡散係数 D</div>
+    <div class="text-green-400 font-bold" id="diffConst">-</div>
+  </div>
+</div>
+
+<script>
+const mc = document.getElementById('motionCanvas');
+const mctx = mc.getContext('2d');
+const msdC = document.getElementById('msdCanvas');
+const msdCtx = msdC.getContext('2d');
+const MW = mc.width, MH = mc.height;
+
+let particles = [], msdData = [], t = 0, animId = null, running = false;
+
+function initParticles() {
+  const n = parseInt(document.getElementById('particles').value);
+  particles = Array.from({length:n}, () => ({
+    x: MW/2, y: MH/2,
+    trail: [{x:MW/2, y:MH/2}],
+    color: `hsl(${Math.random()*360},80%,60%)`
+  }));
+  msdData = [];
+  t = 0;
+  document.getElementById('timeStep').textContent = 0;
+  document.getElementById('currentMSD').textContent = '0';
+  document.getElementById('diffConst').textContent = '-';
+}
+
+function step() {
+  const ss = parseInt(document.getElementById('stepSize').value);
+  particles.forEach(p => {
+    const angle = Math.random() * 2 * Math.PI;
+    p.x += ss * Math.cos(angle);
+    p.y += ss * Math.sin(angle);
+    // Wrap
+    if (p.x < 0) p.x += MW; if (p.x > MW) p.x -= MW;
+    if (p.y < 0) p.y += MH; if (p.y > MH) p.y -= MH;
+    p.trail.push({x:p.x, y:p.y});
+    if (p.trail.length > 200) p.trail.shift();
+  });
+  t++;
+
+  // Compute MSD (from start = MW/2, MH/2 — but trails shift, so use cumulative displacement)
+  let msd = 0;
+  particles.forEach(p => {
+    const dx = p.x - MW/2, dy = p.y - MH/2;
+    msd += dx*dx + dy*dy;
+  });
+  msd /= particles.length;
+  msdData.push(msd);
+  if (msdData.length > 300) msdData.shift();
+
+  document.getElementById('timeStep').textContent = t;
+  document.getElementById('currentMSD').textContent = msd.toFixed(1);
+
+  // Estimate D from slope: MSD = 2*d*D*t (d=2 dimensions)
+  if (msdData.length > 10) {
+    const recentN = Math.min(msdData.length, 50);
+    const slope = (msdData[msdData.length-1] - msdData[msdData.length-recentN]) / recentN;
+    document.getElementById('diffConst').textContent = (slope/4).toFixed(2);
+  }
+}
+
+function drawMotion() {
+  mctx.fillStyle = 'rgba(3,7,18,0.3)';
+  mctx.fillRect(0, 0, MW, MH);
+  particles.forEach(p => {
+    mctx.beginPath();
+    p.trail.forEach((pt, i) => {
+      i===0 ? mctx.moveTo(pt.x,pt.y) : mctx.lineTo(pt.x,pt.y);
+    });
+    mctx.strokeStyle = p.color + '80';
+    mctx.lineWidth = 1;
+    mctx.stroke();
+    mctx.beginPath();
+    mctx.arc(p.x, p.y, 3, 0, Math.PI*2);
+    mctx.fillStyle = p.color;
+    mctx.fill();
+  });
+}
+
+function drawMSD() {
+  msdCtx.fillStyle = '#030712';
+  msdCtx.fillRect(0, 0, MW, MH);
+  if (msdData.length < 2) return;
+
+  const maxMSD = Math.max(...msdData, 1);
+  const n = msdData.length;
+  const padL=30, padB=20, gW=MW-padL-10, gH=MH-padB-10;
+
+  // Axes
+  msdCtx.strokeStyle='rgba(255,255,255,0.15)';
+  msdCtx.lineWidth=1;
+  msdCtx.beginPath(); msdCtx.moveTo(padL,10); msdCtx.lineTo(padL,MH-padB); msdCtx.stroke();
+  msdCtx.beginPath(); msdCtx.moveTo(padL,MH-padB); msdCtx.lineTo(MW-10,MH-padB); msdCtx.stroke();
+
+  // MSD curve
+  msdCtx.beginPath();
+  msdData.forEach((m, i) => {
+    const x = padL + (i/Math.max(n-1,1))*gW;
+    const y = MH-padB - (m/maxMSD)*gH;
+    i===0 ? msdCtx.moveTo(x,y) : msdCtx.lineTo(x,y);
+  });
+  msdCtx.strokeStyle = '#60a5fa';
+  msdCtx.lineWidth = 2;
+  msdCtx.stroke();
+
+  // Theoretical linear (MSD = 2d*D*t)
+  const ss = parseInt(document.getElementById('stepSize').value);
+  const D = ss*ss/4;
+  const theorMSD = (n-1) * 4 * D;
+  msdCtx.beginPath();
+  msdCtx.moveTo(padL, MH-padB);
+  msdCtx.lineTo(padL+gW, MH-padB - Math.min(theorMSD,maxMSD)/maxMSD*gH);
+  msdCtx.strokeStyle = 'rgba(250,204,21,0.4)';
+  msdCtx.setLineDash([4,4]);
+  msdCtx.stroke();
+  msdCtx.setLineDash([]);
+
+  msdCtx.fillStyle='#6b7280';
+  msdCtx.font='9px sans-serif';
+  msdCtx.fillText('MSD', padL+2, 20);
+  msdCtx.fillText('t', MW-15, MH-padB+12);
+}
+
+function loop() {
+  const speed = parseInt(document.getElementById('simSpeed').value);
+  for (let i=0;i<speed;i++) step();
+  drawMotion();
+  drawMSD();
+  animId = requestAnimationFrame(loop);
+}
+
+document.getElementById('startBtn').addEventListener('click', () => {
+  if (running) {
+    running=false; cancelAnimationFrame(animId);
+    document.getElementById('startBtn').textContent='開始';
+  } else {
+    running=true;
+    document.getElementById('startBtn').textContent='停止';
+    loop();
+  }
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  running=false; cancelAnimationFrame(animId);
+  document.getElementById('startBtn').textContent='開始';
+  initParticles();
+  mctx.fillStyle='#030712'; mctx.fillRect(0,0,MW,MH);
+  msdCtx.fillStyle='#030712'; msdCtx.fillRect(0,0,MW,MH);
+});
+
+['particles','stepSize','simSpeed'].forEach((id, _, __, valId) => {
+  const el = document.getElementById(id);
+  const keys = {particles:'p-val', stepSize:'s-val', simSpeed:'sp-val'};
+  el.addEventListener('input', () => { document.getElementById(keys[id]).textContent = el.value; });
+});
+
+initParticles();
+mctx.fillStyle='#030712'; mctx.fillRect(0,0,MW,MH);
+msdCtx.fillStyle='#030712'; msdCtx.fillRect(0,0,MW,MH);
+</script>
+</body>
+</html>
